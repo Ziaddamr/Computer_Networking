@@ -6,31 +6,16 @@ import os
 import sys
 
 import protocol as p
+from logger import open_log, log
 
 SERVER_IP = "127.0.0.1"
-SERVER_PORT = 9000
-DIFFICULTY = 3          # leading zeros in sha256 hex
-JOIN_RETRY = 1.0        # seconds between WORKER_JOIN retries
-ACK_TIMEOUT = 0.2       # seconds to wait for ACK_RESULT
+SERVER_PORT = 9999
+DIFFICULTY = 3
+JOIN_RETRY = 1.0
+ACK_TIMEOUT = 0.2
 MAX_RETRIES = 5
-IDLE_EXIT = 10.0        # exit if server silent this long (STOP lost)
-
-NAMES = {p.WORKER_JOIN: "WORKER_JOIN", p.HEARTBEAT: "HEARTBEAT",
-         p.TASK_DISPATCH: "TASK_DISPATCH", p.TASK_RESULT: "TASK_RESULT",
-         p.ACK_RESULT: "ACK_RESULT", p.JOIN_ACK: "JOIN_ACK", p.STOP: "STOP"}
-
-
-def open_log(name):
-    os.makedirs("logs", exist_ok=True)
-    f = open(f"logs/{name}.csv", "w", newline="")
-    w = csv.writer(f)
-    w.writerow(["time_ms", "dir", "type", "worker_id", "task_id", "attempt", "bytes", "note"])
-    return f, w
-
-
-def log(w, direction, msg_type, worker_id, task_id, attempt, size, note=""):
-    w.writerow([int(time.time() * 1000), direction, NAMES.get(msg_type, msg_type),
-                worker_id, task_id, attempt, size, note])
+IDLE_EXIT = 10.0
+HB_EVERY = 0.5
 
 
 def send(sock, w, addr, msg_type, worker_id, task_id=0, attempt=0, payload=b"", note=""):
@@ -43,7 +28,7 @@ def recv(sock, w, timeout):
     sock.settimeout(timeout)
     try:
         data, _ = sock.recvfrom(2048)
-    except (socket.timeout, ConnectionResetError):   # reset = windows icmp error
+    except (socket.timeout, ConnectionResetError):
         return None
     msg = p.unpack(data)
     if msg is None:
@@ -63,10 +48,12 @@ def compute(start, length):
 
 def join(sock, w, addr):
     while True:
-        send(sock, w, addr, p.WORKER_JOIN, 0)          # id 0 = not assigned yet
+
+        send(sock, w, addr, p.WORKER_JOIN, 0)
         msg = recv(sock, w, JOIN_RETRY)
         if msg and msg[0] == p.JOIN_ACK:
-            return msg[1]                              # server puts our id in worker_id
+
+            return msg[1]
 
 
 def send_result(sock, w, addr, worker_id, task_id, attempt, result, note, pending):
@@ -81,7 +68,7 @@ def send_result(sock, w, addr, worker_id, task_id, attempt, result, note, pendin
             if msg[0] == p.ACK_RESULT and msg[2] == task_id:
                 return True
             if msg[0] in (p.TASK_DISPATCH, p.STOP):
-                pending.append(msg)                    # handle after this task
+                pending.append(msg)
     return False
 
 
@@ -90,21 +77,31 @@ def main():
             int(sys.argv[2]) if len(sys.argv) > 2 else SERVER_PORT)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-    tmp_f, tmp_w = open_log(f"worker_tmp_{os.getpid()}")   # id not known before join
+    tmp_f, tmp_w = open_log(f"worker_tmp_{os.getpid()}")
     worker_id = join(sock, tmp_w, addr)
     tmp_f.close()
-    os.replace(tmp_f.name, f"logs/worker_{worker_id}.csv")
+    for _ in range(20):                                # onedrive may lock the file briefly
+        try:
+            os.replace(tmp_f.name, f"logs/worker_{worker_id}.csv")
+            break
+        except PermissionError:
+            time.sleep(0.1)
     f = open(f"logs/worker_{worker_id}.csv", "a", newline="")
     w = csv.writer(f)
     print(f"joined as worker {worker_id}")
 
-    results = {}        # task_id -> result payload, resend instead of recompute
+    results = {}
     pending = []
     done = 0
     last = time.time()
+    last_hb = 0
 
     while True:
-        msg = pending.pop(0) if pending else recv(sock, w, 0.5)
+        if time.time() - last_hb > HB_EVERY:
+            # server needs a heartbeat every ~1 s
+            send(sock, w, addr, p.HEARTBEAT, worker_id)
+            last_hb = time.time()
+        msg = pending.pop(0) if pending else recv(sock, w, HB_EVERY)
         if msg is None:
             if time.time() - last > IDLE_EXIT:
                 print("server silent, exiting")
@@ -118,11 +115,12 @@ def main():
             break
 
         elif msg_type == p.HEARTBEAT:
-            send(sock, w, addr, p.HEARTBEAT, worker_id, payload=payload)   # echo for rtt
+            send(sock, w, addr, p.HEARTBEAT, worker_id,
+                 payload=payload)
 
         elif msg_type == p.TASK_DISPATCH:
             if task_id in results:
-                note = "cached"                        # server resent a task we already did
+                note = "cached"
             else:
                 task = p.unpack_task(payload)
                 if task is None:
