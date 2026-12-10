@@ -1,0 +1,12 @@
+metric,value
+completion_time_ms,1708
+tasks_completed,1000
+expected_tasks,1000
+duplicate_executions,0
+duplicate_results_received,0
+workers,4
+result,PASS
+tasks_worker_1,252
+tasks_worker_2,240
+tasks_worker_3,244
+tasks_worker_4,264

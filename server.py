@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 
 import argparse
 import collections
@@ -17,8 +18,8 @@ MSG_NAMES = {
     P.TASK_RESULT: "TASK_RESULT", P.ACK_RESULT: "ACK_RESULT", P.JOIN_ACK: "JOIN_ACK",
     P.STOP: "STOP",
 }
-MAX_ATTEMPT = 255          # attempt field is 1 byte
-DEAD_AFTER_TIMEOUTS = 2    # consecutive silent task timeouts => worker declared dead
+MAX_ATTEMPT = 255          
+DEAD_AFTER_TIMEOUTS = 2    
 
 
 def fmt_addr(addr):
@@ -72,7 +73,7 @@ class Server:
             data, addr = self.sock.recvfrom(2048)
         except socket.timeout:
             return
-        except OSError:                # ConnectionResetError (Windows, dead worker)
+        except OSError:                
             return
         now = time.monotonic()
         self.metrics.pkts_recv += 1

@@ -59,8 +59,8 @@ logs/server.csv and logs/worker_<id>.csv
  
 6. Packet capture
 -----------------
-Linux:    sudo tcpdump -i lo -w results/baseline_run1.pcap udp port 9000
+Linux:    sudo tcpdump -i lo -w results/baseline_run1.pcap udp port 9999
 Windows:  Wireshark -> "Adapter for loopback traffic capture",
-          filter: udp.port == 9000
+          filter: udp.port == 9999
 Start the capture, then run the baseline in another terminal.
  
