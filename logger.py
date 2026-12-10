@@ -1,4 +1,4 @@
-"""logger.py - CSV packet logger used by the server (and usable by the worker)."""
+
 
 import os
 import csv

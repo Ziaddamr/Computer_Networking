@@ -80,7 +80,7 @@ def main():
     tmp_f, tmp_w = open_log(f"worker_tmp_{os.getpid()}")
     worker_id = join(sock, tmp_w, addr)
     tmp_f.close()
-    for _ in range(20):                                # onedrive may lock the file briefly
+    for _ in range(20):                                
         try:
             os.replace(tmp_f.name, f"logs/worker_{worker_id}.csv")
             break
@@ -98,7 +98,7 @@ def main():
 
     while True:
         if time.time() - last_hb > HB_EVERY:
-            # server needs a heartbeat every ~1 s
+            
             send(sock, w, addr, p.HEARTBEAT, worker_id)
             last_hb = time.time()
         msg = pending.pop(0) if pending else recv(sock, w, HB_EVERY)
