@@ -1,23 +1,3 @@
-#!/usr/bin/env python3
-"""
-server.py - RJDAP Command Hub (dispatcher)
-
-Single-threaded UDP event loop. Modules:
-  protocol.py      wire format (pack/unpack, checksum)
-  server_state.py  Task / Worker / Metrics
-  rto.py           adaptive timeout
-  logger.py        CSV packet log
-  server_report.py CSV outputs + summary
-
-Conventions the worker MUST follow:
-  * JOIN is sent with worker_id = 0; the assigned id comes back in the JOIN_ACK header.
-    JOIN is idempotent (same address -> same id).
-  * TASK_DISPATCH payload = pack_task(start, length); header attempt = dispatch count.
-  * TASK_RESULT carries the same task_id; ACK_RESULT echoes (task_id, attempt).
-  * The same task_id may arrive twice (retransmit / reassignment): do not recompute,
-    just resend the stored result.
-  * Send a HEARTBEAT at least every ~1 s.
-"""
 
 import argparse
 import collections

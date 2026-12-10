@@ -1,40 +1,64 @@
+import argparse
 import socket
 import hashlib
 import time
-import csv
 import os
-import sys
 
 import protocol as p
-from logger import open_log, log
+from logger import PacketLogger
+from rto import RtoEstimator
 
 SERVER_IP = "127.0.0.1"
 SERVER_PORT = 9999
 DIFFICULTY = 3
 JOIN_RETRY = 1.0
-ACK_TIMEOUT = 0.2
-MAX_RETRIES = 5
+JOIN_GIVE_UP = 30.0      # stop trying to join after this many seconds
 IDLE_EXIT = 10.0
 HB_EVERY = 0.5
+
+# ACK timeout for results (adaptive, same formula as the server's task timeout)
+ACK_RTO_INITIAL = 0.5     # used until the first RTT sample arrives
+ACK_RTO_FLOOR = 0.1
+ACK_RTO_CEILING = 2.0
+MAX_RETRIES = 5           # retransmissions per result before giving up
+
+MSG_NAMES = {
+    p.WORKER_JOIN: "WORKER_JOIN", p.HEARTBEAT: "HEARTBEAT", p.TASK_DISPATCH: "TASK_DISPATCH",
+    p.TASK_RESULT: "TASK_RESULT", p.ACK_RESULT: "ACK_RESULT", p.JOIN_ACK: "JOIN_ACK",
+    p.STOP: "STOP",
+}
+
+
+def fmt_addr(addr):
+    return f"{addr[0]}:{addr[1]}"
 
 
 def send(sock, w, addr, msg_type, worker_id, task_id=0, attempt=0, payload=b"", note=""):
     pkt = p.pack(msg_type, worker_id, task_id, attempt, payload)
-    sock.sendto(pkt, addr)
-    log(w, "SEND", msg_type, worker_id, task_id, attempt, len(pkt), note)
+    try:
+        sock.sendto(pkt, addr)
+    except OSError as e:                # e.g. server gone (ICMP unreachable on Windows)
+        note = (note + " " if note else "") + f"sendto_error={e.__class__.__name__}"
+    w.log("SEND", fmt_addr(addr), MSG_NAMES[msg_type], worker_id, task_id, attempt,
+          len(payload), note)
 
 
-def recv(sock, w, timeout):
+def recv(sock, w, timeout, server):
     sock.settimeout(timeout)
     try:
-        data, _ = sock.recvfrom(2048)
-    except (socket.timeout, ConnectionResetError):
+        data, addr = sock.recvfrom(2048)
+    except (socket.timeout, OSError):   # OSError: e.g. ConnectionResetError on Windows
+        return None
+    if addr != server:
+        w.log("RECV_BAD", fmt_addr(addr), "?", "", "", "", len(data),
+              "not from the server - ignored")
         return None
     msg = p.unpack(data)
     if msg is None:
-        log(w, "RECV", "INVALID", "-", "-", "-", len(data), "dropped")
+        w.log("RECV_BAD", fmt_addr(addr), "?", "", "", "", len(data),
+              "malformed/bad checksum - dropped")
         return None
-    log(w, "RECV", msg[0], msg[1], msg[2], msg[3], len(data))
+    w.log("RECV", fmt_addr(addr), MSG_NAMES[msg[0]], msg[1], msg[2], msg[3], len(msg[4]))
     return msg
 
 
@@ -47,81 +71,129 @@ def compute(start, length):
 
 
 def join(sock, w, addr):
-    while True:
-
+    """Returns our worker id, or None if the server said STOP or never answered."""
+    give_up = time.monotonic() + JOIN_GIVE_UP
+    while time.monotonic() < give_up:
         send(sock, w, addr, p.WORKER_JOIN, 0)
-        msg = recv(sock, w, JOIN_RETRY)
-        if msg and msg[0] == p.JOIN_ACK:
+        end = time.monotonic() + JOIN_RETRY
+        while time.monotonic() < end:
+            msg = recv(sock, w, max(end - time.monotonic(), 0.001), addr)
+            if msg and msg[0] == p.JOIN_ACK:
+                return msg[1]
+            if msg and msg[0] == p.STOP:        # run already finished
+                return None
+    return None
 
-            return msg[1]
+
+class Unacked:
+    """The one result we sent and are still waiting to have acknowledged."""
+
+    def __init__(self, task_id, attempt, result, now, timeout, can_sample):
+        self.task_id = task_id
+        self.attempt = attempt
+        self.result = result
+        self.sent_at = now
+        self.retries = 0
+        self.deadline = now + timeout
+        self.can_sample = can_sample     # Karn's rule: only time a result sent exactly once
 
 
-def send_result(sock, w, addr, worker_id, task_id, attempt, result, note, pending):
-    for retry in range(MAX_RETRIES + 1):
-        send(sock, w, addr, p.TASK_RESULT, worker_id, task_id, attempt, result,
-             note if retry == 0 else f"retransmit {retry}")
-        end = time.time() + ACK_TIMEOUT
-        while time.time() < end:
-            msg = recv(sock, w, max(end - time.time(), 0.001))
-            if msg is None:
-                continue
-            if msg[0] == p.ACK_RESULT and msg[2] == task_id:
-                return True
-            if msg[0] in (p.TASK_DISPATCH, p.STOP):
-                pending.append(msg)
-    return False
+def parse_args():
+    ap = argparse.ArgumentParser(description="RJDAP compute node (worker)")
+    ap.add_argument("server_ip", nargs="?", default=SERVER_IP)
+    ap.add_argument("server_port", nargs="?", type=int, default=SERVER_PORT)
+    ap.add_argument("--die-after", type=int, default=-1, metavar="N",
+                    help="crash test: hard-exit when the task after N computed tasks "
+                         "arrives, without answering it (-1 = never)")
+    ap.add_argument("--log-dir", default="logs",
+                    help="folder for worker_<id>.csv (default: logs)")
+    return ap.parse_args()
 
 
 def main():
-    addr = (sys.argv[1] if len(sys.argv) > 1 else SERVER_IP,
-            int(sys.argv[2]) if len(sys.argv) > 2 else SERVER_PORT)
+    args = parse_args()
+    # resolve names like "localhost" so we can compare it with recvfrom's address
+    addr = (socket.gethostbyname(args.server_ip), args.server_port)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-    tmp_f, tmp_w = open_log(f"worker_tmp_{os.getpid()}")
-    worker_id = join(sock, tmp_w, addr)
-    tmp_f.close()
-    for _ in range(20):                                # onedrive may lock the file briefly
-        try:
-            os.replace(tmp_f.name, f"logs/worker_{worker_id}.csv")
-            break
-        except PermissionError:
-            time.sleep(0.1)
-    f = open(f"logs/worker_{worker_id}.csv", "a", newline="")
-    w = csv.writer(f)
+    w = PacketLogger()                      # buffers rows until we know our id
+    worker_id = join(sock, w, addr)
+    if worker_id is None:
+        print("could not join (no answer, or the run is already over), exiting")
+        return
+    w.open(os.path.join(args.log_dir, f"worker_{worker_id}.csv"))
     print(f"joined as worker {worker_id}")
 
-    results = {}
-    pending = []
+    rto = RtoEstimator(ACK_RTO_INITIAL, floor=ACK_RTO_FLOOR, ceiling=ACK_RTO_CEILING)
+    results = {}          # task_id -> packed result (cache: never compute a task twice)
+    unacked = None        # result waiting for ACK_RESULT (one at a time, stop-and-wait)
     done = 0
-    last = time.time()
-    last_hb = 0
+    last_heard = time.monotonic()
+    next_hb = 0.0
 
+    # One loop, never blocks for long: heartbeats and retransmissions keep
+    # running while we wait for packets.
     while True:
-        if time.time() - last_hb > HB_EVERY:
-            # server needs a heartbeat every ~1 s
+        now = time.monotonic()
+
+        # 1) heartbeat
+        if now >= next_hb:
             send(sock, w, addr, p.HEARTBEAT, worker_id)
-            last_hb = time.time()
-        msg = pending.pop(0) if pending else recv(sock, w, HB_EVERY)
+            next_hb = now + HB_EVERY
+
+        # 2) retransmit the result if its ACK timed out
+        if unacked is not None and now >= unacked.deadline:
+            if unacked.retries >= MAX_RETRIES:
+                w.log("NOTE", fmt_addr(addr), "", worker_id, unacked.task_id, unacked.attempt,
+                      "", f"gave up after {MAX_RETRIES} retries")
+                unacked = None
+            else:
+                unacked.retries += 1
+                unacked.can_sample = False
+                send(sock, w, addr, p.TASK_RESULT, worker_id, unacked.task_id,
+                     unacked.attempt, unacked.result, f"retransmit {unacked.retries}")
+                unacked.deadline = now + rto.timeout_for(unacked.retries + 1)  # back-off
+
+        # 3) wait for a packet, but not past the next heartbeat / retransmission
+        wake = next_hb if unacked is None else min(next_hb, unacked.deadline)
+        msg = recv(sock, w, max(wake - time.monotonic(), 0.001), addr)
         if msg is None:
-            if time.time() - last > IDLE_EXIT:
+            if time.monotonic() - last_heard > IDLE_EXIT:
                 print("server silent, exiting")
                 break
             continue
-        last = time.time()
+        now = time.monotonic()
+        last_heard = now
         msg_type, _, task_id, attempt, payload = msg
 
         if msg_type == p.STOP:
             print("got STOP")
             break
 
-        elif msg_type == p.HEARTBEAT:
-            send(sock, w, addr, p.HEARTBEAT, worker_id,
-                 payload=payload)
+        elif msg_type == p.ACK_RESULT:
+            if unacked is not None and task_id == unacked.task_id:
+                if unacked.can_sample:
+                    rto.sample(now - unacked.sent_at)
+                unacked = None
 
         elif msg_type == p.TASK_DISPATCH:
+            # The server sends a worker its next task only after it has our last
+            # result, so a dispatch for a different task is an implicit ACK.
+            if unacked is not None and unacked.task_id != task_id:
+                w.log("NOTE", fmt_addr(addr), "", worker_id, unacked.task_id, unacked.attempt,
+                      "", f"implicit ACK (new dispatch of task {task_id})")
+                unacked = None
+
             if task_id in results:
-                note = "cached"
+                note = "cached"             # re-dispatch: answer again, do not recompute
             else:
+                if done == args.die_after:
+                    # simulated crash: the task is assigned to us but never answered
+                    print(f"worker {worker_id}: --die-after {args.die_after} reached, crashing")
+                    w.log("NOTE", fmt_addr(addr), "", worker_id, task_id, attempt, "",
+                          f"CRASH (--die-after {args.die_after})")
+                    w.close()
+                    os._exit(1)
                 task = p.unpack_task(payload)
                 if task is None:
                     continue
@@ -129,11 +201,15 @@ def main():
                 results[task_id] = p.pack_result(found, n)
                 done += 1
                 note = f"found={found} n={n}"
-            send_result(sock, w, addr, worker_id, task_id, attempt,
-                        results[task_id], note, pending)
 
-    print(f"worker {worker_id} done, computed {done} tasks")
-    f.close()
+            send(sock, w, addr, p.TASK_RESULT, worker_id, task_id, attempt,
+                 results[task_id], note)
+            now = time.monotonic()
+            unacked = Unacked(task_id, attempt, results[task_id], now,
+                              rto.timeout_for(1), can_sample=(note != "cached"))
+
+    print(f"worker {worker_id} done, computed {done} tasks, ACK timeout {rto.rto * 1000:.0f} ms")
+    w.close()
     sock.close()
 
 
