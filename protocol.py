@@ -13,7 +13,14 @@ TASK_RESULT   = 3
 ACK_RESULT    = 4
 JOIN_ACK      = 5     
 STOP          = 6    
-VALID_TYPES = {0, 1, 2, 3, 4, 5, 6}
+FRAGMENT      = 7
+MSG_NAMES = {
+    WORKER_JOIN: "WORKER_JOIN", HEARTBEAT: "HEARTBEAT", TASK_DISPATCH: "TASK_DISPATCH",
+    TASK_RESULT: "TASK_RESULT", ACK_RESULT: "ACK_RESULT", JOIN_ACK: "JOIN_ACK",
+    STOP: "STOP",
+    FRAGMENT: "FRAGMENT"
+}
+VALID_TYPES = set(MSG_NAMES)
 
 # magic(1) ver+type(1) worker_id(1) task_id(2) attempt(1) length(2) crc32(4)
 HEADER_FMT = "!BBBHBHI"
