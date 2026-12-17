@@ -8,7 +8,10 @@ class PacketLogger:
                "worker_id", "task_id", "attempt", "payload_len", "note"]
 
     def __init__(self, path=None, t0=None):
-        self.t0 = time.monotonic() if t0 is None else t0
+       if t0 is None:
+        self.t0 = time.monotonic()   
+       else:
+        self.t0 = t0                 
         self.f = None
         self.w = None
         self.buffer = []

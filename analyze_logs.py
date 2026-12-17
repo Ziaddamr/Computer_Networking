@@ -86,7 +86,7 @@ def worker_metrics(worker_files):
 
 
 def checks_for(scenario, s, expected):
-    """Acceptance criteria from the project description, one list per scenario."""
+    
     all_done = ("all tasks completed", s["tasks_completed"] == expected)
     once = ("no result counted twice", s["results_counted_twice"] == 0)
     if scenario == "baseline":

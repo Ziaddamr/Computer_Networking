@@ -12,15 +12,14 @@ SERVER_IP = "127.0.0.1"
 SERVER_PORT = 9999
 DIFFICULTY = 3
 JOIN_RETRY = 1.0
-JOIN_GIVE_UP = 30.0      # stop trying to join after this many seconds
+JOIN_GIVE_UP = 30.0      
 IDLE_EXIT = 10.0
 HB_EVERY = 0.5
 
-# ACK timeout for results (adaptive, same formula as the server's task timeout)
-ACK_RTO_INITIAL = 0.5     # used until the first RTT sample arrives
+ACK_RTO_INITIAL = 0.5    
 ACK_RTO_FLOOR = 0.1
 ACK_RTO_CEILING = 2.0
-MAX_RETRIES = 5           # retransmissions per result before giving up
+MAX_RETRIES = 5          
 
 MSG_NAMES = {
     p.WORKER_JOIN: "WORKER_JOIN", p.HEARTBEAT: "HEARTBEAT", p.TASK_DISPATCH: "TASK_DISPATCH",
@@ -34,20 +33,27 @@ def fmt_addr(addr):
 
 
 def send(sock, w, addr, msg_type, worker_id, task_id=0, attempt=0, payload=b"", note=""):
-    pkt = p.pack(msg_type, worker_id, task_id, attempt, payload)
+   
+    packet = p.pack(msg_type, worker_id, task_id, attempt, payload)  #  Turn the message into bytes
     try:
-        sock.sendto(pkt, addr)
-    except OSError as e:                # e.g. server gone (ICMP unreachable on Windows)
-        note = (note + " " if note else "") + f"sendto_error={e.__class__.__name__}"
-    w.log("SEND", fmt_addr(addr), MSG_NAMES[msg_type], worker_id, task_id, attempt,
-          len(payload), note)
+        sock.sendto(packet, addr)
+    except OSError as e:
+        error_text = "sendto_error=" + type(e).__name__     
+        if note == "":
+            note = error_text                  
+        else:
+            note = note + " " + error_text    
+
+    address_text = fmt_addr(addr)              # ("127.0.0.1", 9999) -> "127.0.0.1:9999"
+    type_name = MSG_NAMES[msg_type]             # 3 -> "TASK_RESULT"
+    w.log("SEND", address_text, type_name, worker_id, task_id, attempt, len(payload), note)
 
 
 def recv(sock, w, timeout, server):
     sock.settimeout(timeout)
     try:
         data, addr = sock.recvfrom(2048)
-    except (socket.timeout, OSError):   # OSError: e.g. ConnectionResetError on Windows
+    except (socket.timeout, OSError):   
         return None
     if addr != server:
         w.log("RECV_BAD", fmt_addr(addr), "?", "", "", "", len(data),
@@ -63,31 +69,37 @@ def recv(sock, w, timeout, server):
 
 
 def compute(start, length):
-    target = "0" * DIFFICULTY
-    for n in range(start, start + length):
-        if hashlib.sha256(str(n).encode()).hexdigest().startswith(target):
-            return 1, n
-    return 0, 0
+    target = "000"                         
+    for n in range(start, start + length):  
+        text = str(n)                       # 886   -> "886"
+        data = text.encode()                # "886" -> b"886"  (bytes)
+        hash_result = hashlib.sha256(data).hexdigest()   # -> "000f21ac"
+
+        if hash_result.startswith(target):  # does it start with "000"?
+            return 1, n                     
+    return 0, 0                          
 
 
 def join(sock, w, addr):
-    """Returns our worker id, or None if the server said STOP or never answered."""
-    give_up = time.monotonic() + JOIN_GIVE_UP
-    while time.monotonic() < give_up:
-        send(sock, w, addr, p.WORKER_JOIN, 0)
-        end = time.monotonic() + JOIN_RETRY
-        while time.monotonic() < end:
-            msg = recv(sock, w, max(end - time.monotonic(), 0.001), addr)
+    give_up = time.monotonic() + JOIN_GIVE_UP           # 30 s deadline
+
+    while time.monotonic() < give_up:                   # Outer loop: one round per second
+        send(sock, w, addr, p.WORKER_JOIN, 0)           #   ask once
+        end = time.monotonic() + JOIN_RETRY             #   this round ends in 1 s
+
+        while time.monotonic() < end:                   #   Inner loop: listen until the round ends
+            time_left = max(end - time.monotonic(), 0.001)
+            msg = recv(sock, w, time_left, addr)
+
             if msg and msg[0] == p.JOIN_ACK:
-                return msg[1]
-            if msg and msg[0] == p.STOP:        # run already finished
-                return None
-    return None
+                return msg[1]                           #   id
+            if msg and msg[0] == p.STOP:
+                return None                             #     job already over
+    return None                                         # 30 s passed, give up
 
 
 class Unacked:
-    """The one result we sent and are still waiting to have acknowledged."""
-
+    
     def __init__(self, task_id, attempt, result, now, timeout, can_sample):
         self.task_id = task_id
         self.attempt = attempt
@@ -95,7 +107,7 @@ class Unacked:
         self.sent_at = now
         self.retries = 0
         self.deadline = now + timeout
-        self.can_sample = can_sample     # Karn's rule: only time a result sent exactly once
+        self.can_sample = can_sample    
 
 
 def parse_args():
@@ -155,7 +167,10 @@ def main():
                 unacked.deadline = now + rto.timeout_for(unacked.retries + 1)  # back-off
 
         # 3) wait for a packet, but not past the next heartbeat / retransmission
-        wake = next_hb if unacked is None else min(next_hb, unacked.deadline)
+                if unacked is None:                          
+                     wake = next_hb                           
+                else:
+                    wake = min(next_hb, unacked.deadline)    
         msg = recv(sock, w, max(wake - time.monotonic(), 0.001), addr)
         if msg is None:
             if time.monotonic() - last_heard > IDLE_EXIT:

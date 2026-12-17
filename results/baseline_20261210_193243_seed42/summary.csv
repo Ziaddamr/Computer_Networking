@@ -1,0 +1,26 @@
+metric,value
+scenario,baseline
+expected_tasks,1000
+completion_time_ms,602
+tasks_completed,1000
+results_counted_twice,0
+duplicate_results_dropped,0
+reassigned_task_count,0
+task_timeouts,0
+workers_declared_dead,0
+result_retransmits,0
+implicit_acks,0
+results_given_up,0
+workers_crashed,0
+workers_without_stop,0
+duplicate_executions,0
+max_retransmits_one_result,0
+workers,4
+result,PASS
+tasks_worker_1,253
+tasks_worker_2,207
+tasks_worker_3,267
+tasks_worker_4,273
+check: all tasks completed,OK
+check: no result counted twice,OK
+check: zero duplicate executions,OK
