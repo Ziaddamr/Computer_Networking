@@ -1,24 +1,4 @@
 #!/usr/bin/env python3
-"""
-server.py - RJDAP Command Hub (dispatcher)
-
-Single-threaded UDP event loop. Modules:
-  protocol.py      wire format (pack/unpack, checksum)
-  server_state.py  Task / Worker / Metrics
-  rto.py           adaptive timeout
-  logger.py        CSV packet log
-  server_report.py CSV outputs + summary
-
-Conventions the worker MUST follow:
-  * JOIN is sent with worker_id = 0; the assigned id comes back in the JOIN_ACK header.
-    JOIN is idempotent (same address -> same id).
-  * TASK_DISPATCH payload = pack_task(start, length); header attempt = dispatch count.
-  * TASK_RESULT carries the same task_id; ACK_RESULT echoes (task_id, attempt).
-  * The same task_id may arrive twice (retransmit / reassignment): do not recompute,
-    just resend the stored result.
-  * Send a HEARTBEAT at least every ~1 s.
-"""
-
 import argparse
 import collections
 import os
@@ -59,7 +39,8 @@ class Server:
         self.sock.bind((args.host, args.port))
         self.sock.settimeout(args.tick)
 
-        self.tasks = [Task(i, i * args.range_size, args.range_size) for i in range(args.tasks)]
+        self.tasks = [Task(i, i * args.range_size, args.range_size)
+                      for i in range(args.tasks)]
         self.queue = collections.deque(self.tasks)
         self.completed = 0
 
@@ -67,7 +48,8 @@ class Server:
         self.by_addr = {}            # (ip, port) -> Worker
         self.next_id = 1
 
-        self.rto = RtoEstimator(args.timeout, floor=args.timeout, ceiling=args.max_rto)
+        self.rto = RtoEstimator(
+            args.timeout, floor=args.timeout, ceiling=args.max_rto)
         self.metrics = Metrics()
 
         self.started = False
@@ -82,7 +64,8 @@ class Server:
         try:
             self.sock.sendto(pkt, addr)
         except OSError as e:           # e.g. ICMP unreachable on Windows
-            note = (note + " " if note else "") + f"sendto_error={e.__class__.__name__}"
+            note = (note + " " if note else "") + \
+                f"sendto_error={e.__class__.__name__}"
         self.metrics.pkts_sent += 1
         self.log.log("SEND", fmt_addr(addr), MSG_NAMES[msg_type], worker_id, task_id,
                      attempt, len(payload), note)
@@ -92,7 +75,8 @@ class Server:
             data, addr = self.sock.recvfrom(2048)
         except socket.timeout:
             return
-        except OSError:                # ConnectionResetError (Windows, dead worker)
+        # ConnectionResetError (Windows, dead worker)
+        except OSError:
             return
         now = time.monotonic()
         self.metrics.pkts_recv += 1
@@ -103,7 +87,8 @@ class Server:
                          "malformed/bad checksum - dropped")
             return
         msg_type, wid, tid, attempt, payload = msg
-        self.log.log("RECV", fmt_addr(addr), MSG_NAMES[msg_type], wid, tid, attempt, len(payload))
+        self.log.log("RECV", fmt_addr(addr),
+                     MSG_NAMES[msg_type], wid, tid, attempt, len(payload))
         if msg_type == P.WORKER_JOIN:
             self.on_join(addr, now)
         elif msg_type == P.HEARTBEAT:
@@ -111,10 +96,12 @@ class Server:
         elif msg_type == P.TASK_RESULT:
             self.on_result(wid, tid, attempt, payload, addr, now)
         else:
-            self.note(addr, MSG_NAMES[msg_type], wid, tid, attempt, "unexpected type - ignored")
+            self.note(addr, MSG_NAMES[msg_type], wid,
+                      tid, attempt, "unexpected type - ignored")
 
     def note(self, addr, msg_type, wid, tid, attempt, text):
-        self.log.log("NOTE", fmt_addr(addr), msg_type, wid, tid, attempt, "", text)
+        self.log.log("NOTE", fmt_addr(addr), msg_type,
+                     wid, tid, attempt, "", text)
 
     # ------------------------------------------------------- worker handling
     def touch(self, w, addr, now):
@@ -137,7 +124,8 @@ class Server:
         w = self.by_addr.get(addr)
         if w is None:
             if self.next_id > 255:
-                self.note(addr, "WORKER_JOIN", "", "", "", "worker table full - ignored")
+                self.note(addr, "WORKER_JOIN", "", "", "",
+                          "worker table full - ignored")
                 return
             w = Worker(self.next_id, addr, now)
             self.next_id += 1
@@ -152,7 +140,8 @@ class Server:
     def on_heartbeat(self, wid, addr, now):
         w = self.workers.get(wid)
         if w is None:
-            self.note(addr, "HEARTBEAT", wid, "", "", "unknown worker - ignored")
+            self.note(addr, "HEARTBEAT", wid, "",
+                      "", "unknown worker - ignored")
             return
         self.touch(w, addr, now)
 
@@ -185,7 +174,8 @@ class Server:
             self.t_start = now
             for w in alive:
                 w.idle_since = now
-            print(f"[server] starting with {len(alive)} worker(s), {len(self.tasks)} tasks")
+            print(
+                f"[server] starting with {len(alive)} worker(s), {len(self.tasks)} tasks")
 
     # --------------------------------------------------------------- dispatch
     def next_task(self):
@@ -197,7 +187,8 @@ class Server:
 
     def dispatch_pending(self, now):
         while True:
-            idle = [w for w in self.workers.values() if w.alive and w.current is None]
+            idle = [w for w in self.workers.values(
+            ) if w.alive and w.current is None]
             if not idle:
                 return
             task = self.next_task()
@@ -243,16 +234,19 @@ class Server:
         w.busy_total += now - w.dispatched_at
         w.current = None
         w.idle_since = now
-        if task.done:                       # moot assignment (another worker finished it)
+        # moot assignment (another worker finished it)
+        if task.done:
             return
         self.metrics.task_timeouts += 1
         self.note(w.addr, "", w.id, task.id, task.attempts,
                   f"TIMEOUT after {now - w.dispatched_at:.3f}s - requeue")
         # silent since the dispatch -> probably crashed; otherwise just packet loss
-        w.consec_timeouts = w.consec_timeouts + 1 if w.last_seen < w.dispatched_at else 0
+        w.consec_timeouts = w.consec_timeouts + \
+            1 if w.last_seen < w.dispatched_at else 0
         self.queue.appendleft(task)
         if w.consec_timeouts >= DEAD_AFTER_TIMEOUTS:
-            self.mark_dead(w, now, f"{w.consec_timeouts} consecutive silent timeouts")
+            self.mark_dead(
+                w, now, f"{w.consec_timeouts} consecutive silent timeouts")
 
     # ----------------------------------------------------------------- result
     def on_result(self, wid, tid, attempt, payload, addr, now):
@@ -264,7 +258,8 @@ class Server:
             return
         w = self.workers.get(wid)
         if w is None:
-            self.note(addr, "TASK_RESULT", wid, tid, attempt, "unknown worker - ignored")
+            self.note(addr, "TASK_RESULT", wid, tid,
+                      attempt, "unknown worker - ignored")
             return
         self.touch(w, addr, now)
         task = self.tasks[tid]
@@ -276,7 +271,8 @@ class Server:
         if task.done:
             task.dup_results += 1
             self.metrics.dup_results_dropped += 1
-            self.note(addr, "TASK_RESULT", wid, tid, attempt, "DUPLICATE result dropped")
+            self.note(addr, "TASK_RESULT", wid, tid,
+                      attempt, "DUPLICATE result dropped")
         else:
             self.accept_result(task, w, result, now)
 
@@ -352,7 +348,8 @@ def parse_args():
     p = argparse.ArgumentParser(description="RJDAP Command Hub (server)")
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=9999)
-    p.add_argument("--tasks", type=int, default=1000, help="number of tasks (<= 65535)")
+    p.add_argument("--tasks", type=int, default=1000,
+                   help="number of tasks (<= 65535)")
     p.add_argument("--range-size", type=int, default=5000,
                    help="numbers per task; task i covers [i*range, (i+1)*range)")
     p.add_argument("--expect-workers", type=int, default=4,
@@ -361,14 +358,18 @@ def parse_args():
                    help="start anyway with >=1 worker after this many seconds")
     p.add_argument("--timeout", type=float, default=0.2,
                    help="initial / minimum task timeout in seconds (RTO floor)")
-    p.add_argument("--max-rto", type=float, default=2.0, help="timeout ceiling in seconds")
+    p.add_argument("--max-rto", type=float, default=2.0,
+                   help="timeout ceiling in seconds")
     p.add_argument("--worker-timeout", type=float, default=3.0,
                    help="seconds of silence before a worker is declared dead")
     p.add_argument("--grace", type=float, default=1.5,
                    help="seconds to keep ACKing / sending STOP after the last task")
-    p.add_argument("--max-runtime", type=float, default=600.0, help="hard safety limit (s)")
-    p.add_argument("--tick", type=float, default=0.005, help="socket poll interval (s)")
-    p.add_argument("--label", default="baseline", help="scenario label for output file names")
+    p.add_argument("--max-runtime", type=float, default=600.0,
+                   help="hard safety limit (s)")
+    p.add_argument("--tick", type=float, default=0.005,
+                   help="socket poll interval (s)")
+    p.add_argument("--label", default="baseline",
+                   help="scenario label for output file names")
     p.add_argument("--log-dir", default="logs")
     p.add_argument("--out-dir", default="results")
     a = p.parse_args()
