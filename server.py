@@ -13,11 +13,6 @@ from rto import RtoEstimator
 from server_report import write_reports
 from server_state import Metrics, Task, Worker
 
-MSG_NAMES = {
-    P.WORKER_JOIN: "WORKER_JOIN", P.HEARTBEAT: "HEARTBEAT", P.TASK_DISPATCH: "TASK_DISPATCH",
-    P.TASK_RESULT: "TASK_RESULT", P.ACK_RESULT: "ACK_RESULT", P.JOIN_ACK: "JOIN_ACK",
-    P.STOP: "STOP",
-}
 MAX_ATTEMPT = 255          
 DEAD_AFTER_TIMEOUTS = 2    
 
@@ -65,7 +60,7 @@ class Server:
         except OSError as e:           # e.g. ICMP unreachable on Windows
             note = (note + " " if note else "") + f"sendto_error={e.__class__.__name__}"
         self.metrics.pkts_sent += 1
-        self.log.log("SEND", fmt_addr(addr), MSG_NAMES[msg_type], worker_id, task_id,
+        self.log.log("SEND", fmt_addr(addr), P.MSG_NAMES[msg_type], worker_id, task_id,
                      attempt, len(payload), note)
 
     def recv_one(self):
@@ -84,7 +79,7 @@ class Server:
                          "malformed/bad checksum - dropped")
             return
         msg_type, wid, tid, attempt, payload = msg
-        self.log.log("RECV", fmt_addr(addr), MSG_NAMES[msg_type], wid, tid, attempt, len(payload))
+        self.log.log("RECV", fmt_addr(addr), P.MSG_NAMES[msg_type], wid, tid, attempt, len(payload))
         if msg_type == P.WORKER_JOIN:
             self.on_join(addr, now)
         elif msg_type == P.HEARTBEAT:
@@ -92,7 +87,7 @@ class Server:
         elif msg_type == P.TASK_RESULT:
             self.on_result(wid, tid, attempt, payload, addr, now)
         else:
-            self.note(addr, MSG_NAMES[msg_type], wid, tid, attempt, "unexpected type - ignored")
+            self.note(addr, P.MSG_NAMES[msg_type], wid, tid, attempt, "unexpected type - ignored")
 
     def note(self, addr, msg_type, wid, tid, attempt, text):
         self.log.log("NOTE", fmt_addr(addr), msg_type, wid, tid, attempt, "", text)
