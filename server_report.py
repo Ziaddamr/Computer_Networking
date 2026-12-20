@@ -9,12 +9,12 @@ def _fmt_addr(addr):
     return f"{addr[0]}:{addr[1]}"
 
 
-def write_reports(args, tasks, workers, metrics, rto, completed, t_start, end):
+def write_reports(args, tasks, workers, metrics, rto, completed, t_start, end, reasm=None):
     total_s = end - t_start
     _write_tasks(args, tasks, t_start)
     _write_workers(args, workers)
     _append_summary(args, metrics, rto, len(tasks), completed, total_s, len(workers))
-    _print_summary(args, tasks, workers, metrics, rto, completed, total_s)
+    _print_summary(args, tasks, workers, metrics, rto, completed, total_s, reasm)
 
 
 def _write_tasks(args, tasks, t_start):
@@ -63,7 +63,7 @@ def _append_summary(args, m, rto, num_tasks, completed, total_s, num_workers):
                      num_workers])
 
 
-def _print_summary(args, tasks, workers, m, rto, completed, total_s):
+def _print_summary(args, tasks, workers, m, rto, completed, total_s, reasm=None):
     ok = completed == len(tasks)
     exactly_once = sum(1 for t in tasks if t.done) == completed
     print("\n================ RJDAP server summary ================")
@@ -76,6 +76,8 @@ def _print_summary(args, tasks, workers, m, rto, completed, total_s):
     print(f" duplicate_results_dropped : {m.dup_results_dropped}")
     print(f" exactly-once check        : {'OK' if exactly_once else 'VIOLATED'}")
     print(f" bad/corrupt packets       : {m.bad_packets}")
+    if reasm is not None:
+        print(f" fragments dup/bad/expired : {reasm.duplicates} / {reasm.bad} / {reasm.expired}")
     print(f" packets sent / received   : {m.pkts_sent} / {m.pkts_recv}")
     print(f" final RTO                 : {rto.rto * 1000:.1f} ms")
     for w in workers:

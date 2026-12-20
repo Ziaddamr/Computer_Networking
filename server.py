@@ -45,6 +45,7 @@ class Server:
 
         self.rto = RtoEstimator(args.timeout, floor=args.timeout, ceiling=args.max_rto)
         self.metrics = Metrics()
+        self.reasm = P.Reassembler()     # rebuilds FRAGMENT messages (one for the whole run)
 
         self.started = False
         self.finished = False
@@ -54,14 +55,23 @@ class Server:
     # ------------------------------------------------------------------ I/O
     def send(self, addr, msg_type, worker_id, task_id, attempt, payload=b"", note=""):
         attempt = min(attempt, MAX_ATTEMPT)
-        pkt = P.pack(msg_type, worker_id, task_id, attempt, payload)
-        try:
-            self.sock.sendto(pkt, addr)
-        except OSError as e:           # e.g. ICMP unreachable on Windows
-            note = (note + " " if note else "") + f"sendto_error={e.__class__.__name__}"
-        self.metrics.pkts_sent += 1
-        self.log.log("SEND", fmt_addr(addr), P.MSG_NAMES[msg_type], worker_id, task_id,
-                     attempt, len(payload), note)
+        if len(payload) > P.MAX_PAYLOAD:
+            # too big for one packet: send it as FRAGMENT packets
+            pkts = P.split_payload(msg_type, worker_id, task_id, attempt, payload)
+            note = (note + " " if note else "") + \
+                f"fragmented {P.MSG_NAMES[msg_type]} into {len(pkts)}"
+            log_type = P.FRAGMENT
+        else:
+            pkts = [P.pack(msg_type, worker_id, task_id, attempt, payload)]
+            log_type = msg_type
+        for pkt in pkts:
+            try:
+                self.sock.sendto(pkt, addr)
+            except OSError as e:       # e.g. ICMP unreachable on Windows
+                note = (note + " " if note else "") + f"sendto_error={e.__class__.__name__}"
+            self.metrics.pkts_sent += 1
+            self.log.log("SEND", fmt_addr(addr), P.MSG_NAMES[log_type], worker_id, task_id,
+                         attempt, len(pkt) - P.HEADER_SIZE, note)
 
     def recv_one(self):
         try:
@@ -80,6 +90,13 @@ class Server:
             return
         msg_type, wid, tid, attempt, payload = msg
         self.log.log("RECV", fmt_addr(addr), P.MSG_NAMES[msg_type], wid, tid, attempt, len(payload))
+        if msg_type == P.FRAGMENT:
+            whole = self.reasm.add(addr, wid, tid, attempt, payload, now)
+            if whole is None:
+                return                 # message not complete yet (or bad/duplicate fragment)
+            msg_type, payload = whole  # complete: handle it like a normal message
+            self.note(addr, P.MSG_NAMES[msg_type], wid, tid, attempt,
+                      f"reassembled from fragments ({len(payload)} bytes)")
         if msg_type == P.WORKER_JOIN:
             self.on_join(addr, now)
         elif msg_type == P.HEARTBEAT:
@@ -298,7 +315,8 @@ class Server:
         self.shutdown()
         write_reports(self.args, self.tasks, list(self.workers.values()), self.metrics,
                       self.rto, self.completed,
-                      self.t_start if self.t_start is not None else end, end)
+                      self.t_start if self.t_start is not None else end, end,
+                      reasm=self.reasm)
         self.log.close()
         return 0 if self.completed == len(self.tasks) else 1
 
