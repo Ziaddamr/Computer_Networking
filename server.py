@@ -220,6 +220,7 @@ class Server:
             w.idle_total += now - w.idle_since
             w.idle_since = None
         task.last_worker = w.id
+        task.sent[min(task.attempts, MAX_ATTEMPT)] = (now, w.id)   # same value the header carries
         w.current = task
         w.dispatched_at = now
         w.deadline = now + self.rto.timeout_for(task.attempts)
@@ -271,7 +272,7 @@ class Server:
             self.metrics.dup_results_dropped += 1
             self.note(addr, "TASK_RESULT", wid, tid, attempt, "DUPLICATE result dropped")
         else:
-            self.accept_result(task, w, result, now)
+            self.accept_result(task, w, result, now, attempt)
 
         if w.current is task:               # result answers this worker's assignment
             w.busy_total += now - w.dispatched_at
@@ -279,16 +280,19 @@ class Server:
             w.idle_since = now
             w.consec_timeouts = 0
 
-    def accept_result(self, task, w, result, now):
+    def accept_result(self, task, w, result, now, attempt):
         task.done = True
         task.completed_at = now
         task.completed_by = w.id
         task.found, task.number = result
         w.tasks_done += 1
         self.completed += 1
-        # Karn's rule: sample only tasks dispatched exactly once, to this worker
-        if task.attempts == 1 and task.last_worker == w.id:
-            self.rto.sample(now - task.first_dispatch)
+        # The worker echoes the attempt number, so we know exactly which dispatch this
+        # result answers. That lets us take a sample even from a retransmitted task or a
+        # late result (Karn's rule is not needed), so the RTO can grow when RTT > 200 ms.
+        sent = task.sent.get(attempt)
+        if sent is not None and sent[1] == w.id:
+            self.rto.sample(now - sent[0])
         if self.completed == len(self.tasks):
             self.finished = True
             self.t_done = now

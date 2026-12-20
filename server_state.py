@@ -12,6 +12,7 @@ class Task:
         self.last_worker = None      # worker id of the most recent dispatch
         self.done = False
         self.first_dispatch = None
+        self.sent = {}               # attempt number -> (dispatch time, worker id)
         self.completed_at = None
         self.completed_by = None
         self.found = None
