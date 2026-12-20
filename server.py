@@ -15,6 +15,7 @@ from server_state import Metrics, Task, Worker
 
 MAX_ATTEMPT = 255          
 DEAD_AFTER_TIMEOUTS = 2    
+WINDOW_DEFAULT = 2
 
 
 def fmt_addr(addr):
@@ -154,12 +155,12 @@ class Server:
             return
         w.alive = False
         self.note(w.addr, "", w.id, "", "", f"worker dead: {reason}")
-        task = w.current
-        if task is not None:
-            w.busy_total += now - w.dispatched_at
-            w.current = None
+        for task, _, _ in reversed(list(w.inflight.values())):
             if not task.done:
-                self.queue.appendleft(task)      # reassign immediately
+                self.queue.appendleft(task)      # reassign immediately, keep the order
+        if w.inflight:
+            w.busy_total += now - w.busy_since
+            w.inflight.clear()
         w.idle_since = None
 
     def check_workers(self, now):
@@ -178,7 +179,8 @@ class Server:
             self.t_start = now
             for w in alive:
                 w.idle_since = now
-            print(f"[server] starting with {len(alive)} worker(s), {len(self.tasks)} tasks")
+            print(f"[server] starting with {len(alive)} worker(s), {len(self.tasks)} tasks, "
+                  f"window {self.args.window}")
 
     # --------------------------------------------------------------- dispatch
     def next_task(self):
@@ -190,15 +192,17 @@ class Server:
 
     def dispatch_pending(self, now):
         while True:
-            idle = [w for w in self.workers.values() if w.alive and w.current is None]
-            if not idle:
+            free = [w for w in self.workers.values()
+                    if w.alive and len(w.inflight) < self.args.window]
+            if not free:
                 return
             task = self.next_task()
             if task is None:
                 return
-            candidates = [w for w in idle if w.id != task.last_worker] or idle
-            worker = min(candidates,
-                         key=lambda x: x.idle_since if x.idle_since is not None else 0.0)
+            candidates = [w for w in free if w.id != task.last_worker] or free
+            # fewest tasks in flight first, then the worker that has been idle longest
+            worker = min(candidates, key=lambda x: (
+                len(x.inflight), x.idle_since if x.idle_since is not None else now))
             self.dispatch(task, worker, now)
 
     def dispatch(self, task, w, now):
@@ -216,34 +220,44 @@ class Server:
             else:
                 m.dispatch_retransmits += 1
                 note = "RETRANSMIT to same worker"
-        if w.idle_since is not None:
-            w.idle_total += now - w.idle_since
-            w.idle_since = None
+        if not w.inflight:                   # idle -> busy
+            if w.idle_since is not None:
+                w.idle_total += now - w.idle_since
+                w.idle_since = None
+            w.busy_since = now
         task.last_worker = w.id
         task.sent[min(task.attempts, MAX_ATTEMPT)] = (now, w.id)   # same value the header carries
-        w.current = task
-        w.dispatched_at = now
-        w.deadline = now + self.rto.timeout_for(task.attempts)
+        # the n-th task in the pipeline waits behind the others, so give it n x the timeout
+        slot = len(w.inflight) + 1
+        w.inflight[task.id] = [task, now, now + slot * self.rto.timeout_for(task.attempts)]
         self.send(w.addr, P.TASK_DISPATCH, w.id, task.id, task.attempts,
                   P.pack_task(task.start, task.length), note)
 
     def check_timeouts(self, now):
-        for w in self.workers.values():
-            if w.current is not None and now >= w.deadline:
-                self.on_timeout(w, now)
+        for w in list(self.workers.values()):
+            for tid, (_, _, deadline) in list(w.inflight.items()):
+                if w.alive and tid in w.inflight and now >= deadline:
+                    self.on_timeout(w, tid, now)
 
-    def on_timeout(self, w, now):
-        task = w.current
-        w.busy_total += now - w.dispatched_at
-        w.current = None
-        w.idle_since = now
+    def finish_slot(self, w, tid, now):
+        """Remove one task from a worker's pipeline; returns its dispatch time."""
+        _, sent_at, _ = w.inflight.pop(tid)
+        if not w.inflight:                   # busy -> idle
+            w.busy_total += now - w.busy_since
+            w.busy_since = None
+            w.idle_since = now
+        return sent_at
+
+    def on_timeout(self, w, tid, now):
+        task = w.inflight[tid][0]
+        sent_at = self.finish_slot(w, tid, now)
         if task.done:                       # moot assignment (another worker finished it)
             return
         self.metrics.task_timeouts += 1
         self.note(w.addr, "", w.id, task.id, task.attempts,
-                  f"TIMEOUT after {now - w.dispatched_at:.3f}s - requeue")
+                  f"TIMEOUT after {now - sent_at:.3f}s - requeue")
         # silent since the dispatch -> probably crashed; otherwise just packet loss
-        w.consec_timeouts = w.consec_timeouts + 1 if w.last_seen < w.dispatched_at else 0
+        w.consec_timeouts = w.consec_timeouts + 1 if w.last_seen < sent_at else 0
         self.queue.appendleft(task)
         if w.consec_timeouts >= DEAD_AFTER_TIMEOUTS:
             self.mark_dead(w, now, f"{w.consec_timeouts} consecutive silent timeouts")
@@ -274,10 +288,8 @@ class Server:
         else:
             self.accept_result(task, w, result, now, attempt)
 
-        if w.current is task:               # result answers this worker's assignment
-            w.busy_total += now - w.dispatched_at
-            w.current = None
-            w.idle_since = now
+        if tid in w.inflight:               # result answers one of this worker's assignments
+            self.finish_slot(w, tid, now)
             w.consec_timeouts = 0
 
     def accept_result(self, task, w, result, now, attempt):
@@ -326,7 +338,7 @@ class Server:
 
     def close_idle_accounting(self, end):
         for w in self.workers.values():
-            if w.alive and w.current is None and w.idle_since is not None:
+            if w.alive and not w.inflight and w.idle_since is not None:
                 w.idle_total += end - w.idle_since
                 w.idle_since = None
 
@@ -360,6 +372,8 @@ def parse_args():
     p.add_argument("--timeout", type=float, default=0.2,
                    help="initial / minimum task timeout in seconds (RTO floor)")
     p.add_argument("--max-rto", type=float, default=2.0, help="timeout ceiling in seconds")
+    p.add_argument("--window", type=int, default=WINDOW_DEFAULT,
+                   help="tasks a worker may have in flight at once (1 = stop-and-wait)")
     p.add_argument("--worker-timeout", type=float, default=3.0,
                    help="seconds of silence before a worker is declared dead")
     p.add_argument("--grace", type=float, default=1.5,
@@ -370,6 +384,8 @@ def parse_args():
     p.add_argument("--log-dir", default="logs")
     p.add_argument("--out-dir", default="results")
     a = p.parse_args()
+    if a.window < 1:
+        p.error("--window must be at least 1")
     if not (1 <= a.tasks <= 65535):
         p.error("--tasks must be in 1..65535 (task_id is 16 bits)")
     if a.range_size < 1 or a.tasks * a.range_size >= 2 ** 32:

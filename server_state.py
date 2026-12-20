@@ -27,9 +27,8 @@ class Worker:
         self.addr = addr
         self.last_seen = now
         self.alive = True
-        self.current = None          # Task currently assigned (stop-and-wait)
-        self.dispatched_at = None
-        self.deadline = None
+        self.inflight = {}           # task_id -> [Task, dispatched_at, deadline] (up to --window)
+        self.busy_since = None       # set while the worker has at least one task in flight
         self.idle_since = None       # None until the run starts / while dead
         self.idle_total = 0.0
         self.busy_total = 0.0
