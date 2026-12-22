@@ -75,19 +75,19 @@ netem_for() {
         delay*) where=srv;  args="delay ${sc#delay}ms" ;;
     esac
     if [[ -z "$has_seed_option" ]]; then
-        if NETEM_DRY=0 ./netem_setup.sh apply srv loss 0% seed 1 >/dev/null 2>&1; then
+        if NETEM_DRY=0 bash ./netem_setup.sh apply srv loss 0% seed 1 >/dev/null 2>&1; then
             has_seed_option=yes
         else
             has_seed_option=no
         fi
-        ./netem_setup.sh clear >/dev/null
+        bash ./netem_setup.sh clear >/dev/null
     fi
     [[ "$has_seed_option" == "yes" ]] && args="$args seed $seed"
-    ./netem_setup.sh apply "$where" $args | grep '^ip netns'
+    bash ./netem_setup.sh apply "$where" $args | grep '^ip netns'
 }
 
-./netem_setup.sh up >/dev/null || { echo "could not create namespaces" >&2; exit 1; }
-trap './netem_setup.sh clear >/dev/null 2>&1; ./netem_setup.sh down >/dev/null 2>&1' EXIT
+bash ./netem_setup.sh up >/dev/null || { echo "could not create namespaces" >&2; exit 1; }
+trap 'bash ./netem_setup.sh clear >/dev/null 2>&1; bash ./netem_setup.sh down >/dev/null 2>&1' EXIT
 
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 echo "TDRP experiments: ${scenarios[*]} | $RUNS run(s) each, $TASKS tasks, commit $commit"
@@ -102,7 +102,7 @@ for sc in "${scenarios[@]}"; do
         mkdir -p "$run"
 
         # 1. network conditions
-        ./netem_setup.sh clear >/dev/null
+        bash ./netem_setup.sh clear >/dev/null
         netem=$(netem_for "$sc" "$seed") || { echo "netem failed for $sc" >&2; exit 1; }
         if [[ "$OUT" == results_dry && "$netem" != none ]]; then
             echo "dry-run (not applied)" > "$run/netem.txt"
@@ -141,7 +141,7 @@ for sc in "${scenarios[@]}"; do
         kill "${worker_pids[@]}" 2>/dev/null
         wait "${worker_pids[@]}" 2>/dev/null
         if [[ -n "$tcpdump_pid" ]]; then kill -INT "$tcpdump_pid"; wait "$tcpdump_pid" 2>/dev/null; fi
-        ./netem_setup.sh clear >/dev/null
+        bash ./netem_setup.sh clear >/dev/null
         took=$(awk -v a="$start" -v b="$(date +%s.%N)" 'BEGIN{print b - a}')
 
         # 5. record how to repeat it, and check the result
