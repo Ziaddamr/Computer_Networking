@@ -1,0 +1,26 @@
+---- loss summary ----
+scenario                     loss
+expected_tasks               1000
+completion_time_ms           9428
+tasks_completed              1000
+results_counted_twice        0
+duplicate_results_dropped    105
+reassigned_task_count        32
+task_timeouts                116
+workers_declared_dead        0
+result_retransmits           226
+results_given_up             0
+workers_crashed              0
+workers_without_stop         0
+duplicate_executions         0
+max_retransmits_one_result   4
+workers                      4
+result                       PASS
+tasks_worker_1               317
+tasks_worker_2               225
+tasks_worker_3               214
+tasks_worker_4               244
+---- checks ----
+[OK] all tasks completed
+[OK] no result counted twice
+[OK] duplicate suppression triggered

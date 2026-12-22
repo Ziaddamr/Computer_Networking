@@ -1,0 +1,25 @@
+metric,value
+scenario,loss
+expected_tasks,1000
+completion_time_ms,16922
+tasks_completed,1000
+results_counted_twice,0
+duplicate_results_dropped,162
+reassigned_task_count,46
+task_timeouts,179
+workers_declared_dead,1
+result_retransmits,361
+results_given_up,0
+workers_crashed,0
+workers_without_stop,0
+duplicate_executions,0
+max_retransmits_one_result,5
+workers,4
+result,PASS
+tasks_worker_1,231
+tasks_worker_2,279
+tasks_worker_3,218
+tasks_worker_4,272
+check: all tasks completed,OK
+check: no result counted twice,OK
+check: duplicate suppression triggered,OK

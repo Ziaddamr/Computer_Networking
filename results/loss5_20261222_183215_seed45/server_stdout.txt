@@ -1,0 +1,19 @@
+[server] starting with 4 worker(s), 1000 tasks, window 2
+
+================ RJDAP server summary ================
+ scenario label            : loss5
+ tasks completed           : 1000/1000  (OK)
+ total_completion_time     : 5020.7 ms
+ reassigned_task_count     : 36  (events: 36, same-worker retransmits: 30)
+ task timeouts             : 66
+ duplicate_results_dropped : 47
+ exactly-once check        : OK
+ bad/corrupt packets       : 0
+ fragments dup/bad/expired : 0 / 0 / 0
+ packets sent / received   : 2141 / 1097
+ final RTO                 : 200.0 ms
+  worker 1       10.77.0.2:36335: done= 205 idle=     90.2 ms busy=   4930.5 ms alive
+  worker 2       10.77.0.2:50998: done= 254 idle=      2.9 ms busy=   5017.8 ms alive
+  worker 3       10.77.0.2:37956: done= 235 idle=     84.9 ms busy=   4935.8 ms alive
+  worker 4       10.77.0.2:53745: done= 306 idle=    313.0 ms busy=   4707.7 ms alive
+======================================================

@@ -1,0 +1,1 @@
+ip netns exec tdrp_srv tc qdisc add dev veth_srv root netem delay 150ms seed 45

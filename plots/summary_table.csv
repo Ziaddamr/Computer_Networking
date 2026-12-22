@@ -1,0 +1,10 @@
+scenario,runs,runs_all_tasks_done,total_completion_time_ms_min,total_completion_time_ms_median,total_completion_time_ms_max,reassigned_task_count_min,reassigned_task_count_median,reassigned_task_count_max,duplicate_results_dropped_min,duplicate_results_dropped_median,duplicate_results_dropped_max,worker_idle_time_ms_min,worker_idle_time_ms_median,worker_idle_time_ms_max,idle_pct_min,idle_pct_median,idle_pct_max
+baseline,5,5,2086.0,2289.3,2781.8,0,0,0,0,0,5,1.88,2.35,3.02,0.08,0.09,0.14
+crash,5,5,2011.9,2110.2,2721.2,4,4,5,0,0,0,0.93,1.62,2.38,0.05,0.08,0.1
+loss5,5,5,3795.4,4327.2,5754.3,26,31,36,45,52,61,122.75,189.7,1017.88,2.44,4.74,17.69
+loss10,5,5,8372.7,9427.1,9977.3,32,43,47,97,105,113,70.55,349.32,464.68,0.84,3.71,4.66
+loss15,5,5,12412.3,16920.5,17650.8,45,46,58,162,178,181,223.97,851.75,1391.65,1.83,4.87,7.95
+loss20,5,5,24724.6,26786.3,32463.0,45,49,62,224,240,262,378.48,718.55,4684.88,1.49,2.91,14.86
+delay50,5,5,6851.7,6873.1,6944.8,0,0,0,0,0,0,6.7,8.28,12.43,0.1,0.12,0.18
+delay100,5,5,13203.4,13224.5,13414.1,0,0,0,8,15,25,3.45,5.28,15.82,0.03,0.04,0.12
+delay150,5,5,19447.6,19491.2,19728.5,0,0,0,14,16,20,4.85,7.38,59.75,0.02,0.04,0.3

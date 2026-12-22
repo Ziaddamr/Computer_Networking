@@ -1,0 +1,2 @@
+ip netns exec tdrp_srv tc qdisc add dev veth_srv root netem loss 20% seed 46
+ip netns exec tdrp_wrk tc qdisc add dev veth_wrk root netem loss 20% seed 46

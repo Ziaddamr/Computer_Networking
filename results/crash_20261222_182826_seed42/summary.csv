@@ -1,0 +1,27 @@
+metric,value
+scenario,crash
+expected_tasks,1000
+completion_time_ms,2722
+tasks_completed,1000
+results_counted_twice,0
+duplicate_results_dropped,0
+reassigned_task_count,5
+task_timeouts,4
+workers_declared_dead,1
+result_retransmits,0
+results_given_up,0
+workers_crashed,1
+workers_without_stop,0
+duplicate_executions,0
+max_retransmits_one_result,0
+workers,4
+result,PASS
+tasks_worker_1,100
+tasks_worker_2,302
+tasks_worker_3,298
+tasks_worker_4,300
+check: all tasks completed,OK
+check: no result counted twice,OK
+check: a worker was crashed (--die-after),OK
+check: server declared the worker dead,OK
+check: its task was reassigned,OK
