@@ -54,7 +54,7 @@ def worker_metrics(worker_files):
     executions = {}          
     per_worker = {}
     max_retry = 0
-    m = {"result_retransmits": 0, "implicit_acks": 0, "results_given_up": 0,
+    m = {"result_retransmits": 0, "results_given_up": 0,
          "workers_crashed": 0, "workers_without_stop": 0}
     for path in worker_files:
         wid = os.path.basename(path)[len("worker_"):-len(".csv")]
@@ -74,7 +74,6 @@ def worker_metrics(worker_files):
             elif r["direction"] == "RECV" and r["msg_type"] == "STOP":
                 got_stop = True
             elif r["direction"] == "NOTE":
-                m["implicit_acks"] += "implicit ACK" in note
                 m["results_given_up"] += note.startswith("gave up")
                 crashed = crashed or note.startswith("CRASH")
         per_worker[wid] = count
