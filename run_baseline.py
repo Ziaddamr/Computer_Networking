@@ -31,7 +31,7 @@ def main():
 
     print(f"starting server + {NUM_WORKERS} workers")
     server = subprocess.Popen([PY, "server.py", "--host", "127.0.0.1"])
-    time.sleep(0.5)
+    time.sleep(0.5) # time gap to give the server time to open a socket
     workers = [subprocess.Popen([PY, "worker.py"]) for _ in range(NUM_WORKERS)]
 
     start = time.time()

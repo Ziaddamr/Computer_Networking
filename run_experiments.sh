@@ -1,34 +1,3 @@
-#!/usr/bin/env bash
-# run_experiments.sh - run the TDRP test scenarios with real netem (Linux, needs root).
-#
-# Every run: 1 server + 4 workers in two network namespaces (see netem_setup.sh), its own folder
-#   results/<scenario>_<YYYYMMDD_HHMMSS>_seed<N>/
-#     server_summary.csv, server_tasks_<label>.csv, server_workers_<label>.csv   (server.py --out-dir)
-#     server_packets_*.csv, worker_*.csv                                         (packet logs)
-#     netem.txt      exact tc command(s) used, or "none"   (read by plot_results.py)
-#     run_info.txt   everything needed to repeat the run (seed, git commit, OS, Python, ...)
-#     analysis.txt   PASS/FAIL from analyze_logs.py
-#     capture.pcap   tcpdump on the server side (first $PCAPS runs of each scenario)
-# At the end it runs plot_results.py -> plots/ (tables + graphs).
-#
-# Usage:
-#   sudo ./run_experiments.sh                       the 4 required scenarios x 5 runs
-#   sudo ./run_experiments.sh loss10 delay150       chosen scenarios
-#   sudo ./run_experiments.sh sweep                 loss sweep: baseline loss5 loss10 loss15 loss20
-#   sudo ./run_experiments.sh delays                delay sweep: delay50 delay100 delay150
-#   sudo ./run_experiments.sh all                   everything above
-#   sudo RUNS=2 TASKS=200 ./run_experiments.sh      quick check
-#
-# Scenarios (from the project description):
-#   baseline   no netem
-#   crash      worker 1 started with --die-after $DIE_AFTER: it exits abruptly holding a task
-#   lossN      netem loss N% on BOTH directions (results and ACKs can both be lost)
-#   delayN     netem delay Nms on server -> workers only ("server outbound")
-#
-# Settings (environment variables): RUNS=5 TASKS=1000 SEED0=42 PCAPS=2 DIE_AFTER=TASKS/10
-#   NETEM_DRY=1  skip tc (machines without netem): loss/delay runs are then NOT impaired and are
-#                saved under results_dry/ so they can never be mixed up with real results.
-
 set -uo pipefail
 cd "$(dirname "$0")" || exit 1
 

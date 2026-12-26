@@ -47,12 +47,12 @@ def pack(msg_type, worker_id, task_id, attempt, payload=b""):
 def split_payload(orig_type, worker_id, task_id, attempt, payload):
     limit = MAX_FRAGMENTS * FRAG_DATA_MAX
     if len(payload) > limit:
-        raise ValueError(f"payload too large to fragment: {len(payload)} > {limit}")
+        raise ValueError(f"payload too large to fragment: {len(payload)} > {limit}")    # too big
 
     chunks = [payload[i:i + FRAG_DATA_MAX]
-              for i in range(0, len(payload), FRAG_DATA_MAX)]
+              for i in range(0, len(payload), FRAG_DATA_MAX)]   # cut into 509-byte pieces
     if not chunks:              
-        chunks = [b""]
+        chunks = [b""]                                       # empty -> 1 empty fragment
 
     count = len(chunks)
     packets = []
@@ -72,7 +72,7 @@ class Reassembler:
         self.expired = 0        # unfinished messages thrown away
 
     def add(self, addr, worker_id, task_id, attempt, payload, now):
-        # 1. throw away rows that waited too long
+        # 1. throw out folders with no new page for 5 s
         old = [k for k, row in self.rows.items()
                if now - row["last_seen"] > self.hold_time]
         for k in old:
